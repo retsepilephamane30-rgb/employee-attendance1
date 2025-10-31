@@ -12,8 +12,8 @@ function AttendanceDashboard({ refresh }) {
   const [showDeleteSuccess, setShowDeleteSuccess] = useState(false)
   const [deleteLoading, setDeleteLoading] = useState(null)
 
-  // FIXED: Direct API URL
-  const API_BASE_URL = 'http://localhost:5000/api';
+  // Use Vite environment variable if provided, otherwise fall back to localhost for dev
+  const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
   useEffect(() => {
     fetchRecords()

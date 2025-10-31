@@ -11,8 +11,8 @@ function DownloadAttendance() {
     format: 'pdf'
   })
 
-  // FIXED: Direct API URL for local development
-  const API_BASE_URL = 'http://localhost:5000/api';
+  // Use Vite environment variable if provided, otherwise fall back to localhost for dev
+  const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
   const handleFilterChange = (e) => {
     const { name, value } = e.target
@@ -80,7 +80,8 @@ function DownloadAttendance() {
         console.error('Server error:', error.response.data)
       } else if (error.request) {
         // Network error - backend not reachable
-        errorMessage = 'Network error: Cannot connect to backend server. Make sure the backend is running on localhost:5000'
+        errorMessage = `Network error: Cannot connect to backend server (${API_BASE_URL}).` +
+          ' Make sure the backend is running and reachable from this client.'
         console.error('Network error:', error.request)
       } else {
         // Other errors

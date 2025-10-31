@@ -13,8 +13,8 @@ function AttendanceForm({ onAttendanceAdded }) {
   const [showSuccess, setShowSuccess] = useState(false)
   const [errors, setErrors] = useState({})
 
-  // FIXED: Direct API URL
-  const API_BASE_URL = 'http://localhost:5000/api';
+  // Use Vite environment variable if provided, otherwise fall back to localhost for dev
+  const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
   const handleChange = (e) => {
     const { name, value } = e.target

@@ -6,9 +6,26 @@ require('dotenv').config();
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// CORS configuration - FIXED
+// CORS configuration
+const defaultOrigins = [
+  "http://localhost:3000",
+  "http://localhost:3001",
+  "http://127.0.0.1:3000",
+  "http://127.0.0.1:3001",
+  "http://localhost:5173", // Added Vite default port
+  "https://melodious-ambition-production.up.railway.app"
+];
+
+const allowedOrigins = process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(',') : defaultOrigins;
+
 app.use(cors({
-  origin: ["http://localhost:3000", "http://localhost:3001", "http://127.0.0.1:3000", "http://127.0.0.1:3001"],
+  origin: function(origin, callback) {
+    if (!origin) return callback(null, true);
+    if (allowedOrigins.indexOf(origin) !== -1) {
+      return callback(null, true);
+    }
+    return callback(new Error('CORS policy: Origin not allowed'));
+  },
   credentials: true,
   methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
 }));
@@ -33,6 +50,7 @@ if (process.env.NODE_ENV === 'production' && process.env.DB_HOST) {
   db.connect((err) => {
     if (err) {
       console.error('❌ MySQL Connection Error:', err.message);
+      process.exit(1);
     } else {
       console.log('✅ Connected to MySQL database on Railway');
       initializeDatabase();
@@ -47,6 +65,7 @@ if (process.env.NODE_ENV === 'production' && process.env.DB_HOST) {
   db = new sqlite3.Database(dbPath, (err) => {
     if (err) {
       console.error('❌ SQLite Connection Error:', err.message);
+      process.exit(1);
     } else {
       console.log('✅ Connected to SQLite database locally');
       initializeDatabase();
@@ -137,12 +156,16 @@ function insertSampleData() {
         // SQLite insert
         const insertSQL = `INSERT INTO Attendance (employeeName, employeeID, date, status) VALUES (?, ?, ?, ?)`;
         sampleData.forEach(employee => {
-          db.run(insertSQL, employee);
+          db.run(insertSQL, employee, (err) => {
+            if (err) console.error('Error inserting sample data:', err);
+          });
         });
       } else {
         // MySQL insert
         const insertSQL = `INSERT INTO Attendance (employeeName, employeeID, date, status) VALUES ?`;
-        db.query(insertSQL, [sampleData]);
+        db.query(insertSQL, [sampleData], (err) => {
+          if (err) console.error('Error inserting sample data:', err);
+        });
       }
       console.log('✅ Sample data inserted');
     }
@@ -168,14 +191,21 @@ app.post('/api/attendance', (req, res) => {
   
   const handleResult = (err, result) => {
     if (err) {
-      return res.status(500).json({ error: err.message });
+      console.error('Database error:', err);
+      return res.status(500).json({ error: 'Failed to record attendance' });
     }
     const id = result.insertId || result.lastID;
     res.json({ message: 'Attendance recorded successfully', id });
   };
 
   if (typeof db.run === 'function') {
-    db.run(sql, [employeeName, employeeID, date, status], handleResult);
+    db.run(sql, [employeeName, employeeID, date, status], function(err) {
+      if (err) {
+        console.error('SQLite error:', err);
+        return res.status(500).json({ error: 'Failed to record attendance' });
+      }
+      res.json({ message: 'Attendance recorded successfully', id: this.lastID });
+    });
   } else {
     db.query(sql, [employeeName, employeeID, date, status], handleResult);
   }
@@ -193,7 +223,8 @@ app.get('/api/attendance', (req, res) => {
 
   const handleResults = (err, results) => {
     if (err) {
-      return res.status(500).json({ error: err.message });
+      console.error('Database error:', err);
+      return res.status(500).json({ error: 'Failed to fetch records' });
     }
     res.json(results);
   };
@@ -205,40 +236,14 @@ app.get('/api/attendance', (req, res) => {
   }
 });
 
-// ADDED: Search route that was missing
-app.get('/api/attendance/search', (req, res) => {
-  const { query } = req.query;
-  
-  if (!query) {
-    return res.status(400).json({ error: 'Search query required' });
-  }
-  
-  const sql = `SELECT * FROM Attendance 
-               WHERE employeeName LIKE ? OR employeeID LIKE ? 
-               ORDER BY date DESC`;
-  const searchTerm = `%${query}%`;
-  
-  const handleResults = (err, results) => {
-    if (err) {
-      return res.status(500).json({ error: err.message });
-    }
-    res.json(results);
-  };
-
-  if (typeof db.run === 'function') {
-    db.all(sql, [searchTerm, searchTerm], handleResults);
-  } else {
-    db.query(sql, [searchTerm, searchTerm], handleResults);
-  }
-});
-
 app.delete('/api/attendance/:id', (req, res) => {
   const { id } = req.params;
   const sql = 'DELETE FROM Attendance WHERE id = ?';
   
   const handleResult = (err, result) => {
     if (err) {
-      return res.status(500).json({ error: err.message });
+      console.error('Database error:', err);
+      return res.status(500).json({ error: 'Failed to delete record' });
     }
     const changes = result.affectedRows || result.changes;
     if (changes === 0) {
@@ -248,7 +253,16 @@ app.delete('/api/attendance/:id', (req, res) => {
   };
 
   if (typeof db.run === 'function') {
-    db.run(sql, [id], handleResult);
+    db.run(sql, [id], function(err) {
+      if (err) {
+        console.error('SQLite error:', err);
+        return res.status(500).json({ error: 'Failed to delete record' });
+      }
+      if (this.changes === 0) {
+        return res.status(404).json({ error: 'Record not found' });
+      }
+      res.json({ message: 'Record deleted successfully' });
+    });
   } else {
     db.query(sql, [id], handleResult);
   }
@@ -272,6 +286,12 @@ if (process.env.NODE_ENV === 'production') {
     res.sendFile(path.join(__dirname, '../frontend/dist/index.html'));
   });
 }
+
+// Error handling middleware
+app.use((err, req, res, next) => {
+  console.error('Server error:', err);
+  res.status(500).json({ error: 'Internal server error' });
+});
 
 app.listen(PORT, '0.0.0.0', () => {
   const dbType = (process.env.NODE_ENV === 'production' && process.env.DB_HOST) ? 'MySQL on Railway' : 'SQLite locally';
